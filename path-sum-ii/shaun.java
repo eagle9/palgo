@@ -47,4 +47,27 @@ class Solution {
             
         }
     }
+
+    
+
+    private void ghelper(TreeNode root, int target, int sum,
+                        List<Integer> path,
+                        List<List<Integer>> res) {
+        if (root == null) return;
+
+        path = new ArrayList<>(path);
+        path.add(root.val);
+        sum += root.val;
+
+        if (root.left == null && root.right == null) {
+            if (sum == target) {
+                res.add(path);
+            }
+            return;
+        }
+
+        helper(root.left, target, sum, path, res);
+        helper(root.right, target, sum, path, res);
+    }
+
 }
