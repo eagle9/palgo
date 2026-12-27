@@ -63,8 +63,8 @@ public:
         }
     }
 
-    TaskExecutor(const TaskExecutor&) = delete;
-    TaskExecutor& operator=(const TaskExecutor&) = delete;
+    TaskExecutor(const TaskExecutor&) = delete; //forbid copy construction with another obj
+    TaskExecutor& operator=(const TaskExecutor&) = delete;  //forbid copy construction with = obj 
 
     // Submit a zero-argument callable. Capture inputs in a lambda by value.
     // F&& is a forwarding reference. An lvalue is normally copied into the

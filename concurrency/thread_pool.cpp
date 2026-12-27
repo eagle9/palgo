@@ -15,12 +15,31 @@
 #include <vector>
 
 class ThreadPool {
+
+    // Each thread runs workerLoop() repeatedly. Keep its handle so shutdown() can join it.
     std::vector<std::thread> workers;
+
+    // FIFO queue of pending work. Workers call task() with no arguments.
+    // Results and exceptions reach callers through futures. Completion order can vary.
     std::queue<std::function<void()>> tasks;
+
+    // Protects both tasks and stopping. Workers release it before executing user code
+    // so other workers can dequeue tasks while a task runs.
     std::mutex mutex;
+
+    // Idle workers wait here until stopping or work is available.
+    // submit() wakes one worker. shutdown() wakes all so even idle workers can exit.
     std::condition_variable ready;
+
+    // Set under the mutex to reject new submissions. Workers drain queued tasks before exiting.
     bool stopping = false; // Protected by mutex, just like tasks.
+
+    // call_once uses this per-pool flag to prevent concurrent or repeated joins.
     std::once_flag shutdownOnce;
+
+    // Each worker records its pool here to detect attempts to join itself.
+    // inline allows this definition in a header. static makes it a class member independent of pool instances.
+    // thread_local gives each thread its own non-owning pointer. It starts null until workerLoop() sets it.
     inline static thread_local ThreadPool* currentPool = nullptr;
 
     void workerLoop() {
@@ -61,19 +80,46 @@ public:
     ThreadPool& operator=(const ThreadPool&) = delete;
 
     // Submit a zero-argument callable. Capture arguments in a lambda.
+    // Example: pool.submit([] { return 42; }) returns a std::future<int>.
+    // F is the callable's deduced type. F&& is a forwarding reference, so
+    // callers can pass a named task (lvalue) or a temporary lambda (rvalue).
     template<class F>
     auto submit(F&& f) {
+        // 1. Find the return type at compile time without running the task.
+        //    decay_t<F> is the type stored by value inside packaged_task.
+        //    The & models calling that stored object as an lvalue.
+        //    invoke_result_t asks what calling it with no arguments returns.
+        //    In the example, Result is int.
         using Result = std::invoke_result_t<std::decay_t<F>&>;
-        // packaged_task stores either the return value or the exception.
-        // shared_ptr makes the queue's wrapper copyable for std::function.
+
+        // 2. Package the callable. The named expression f is an lvalue.
+        //    forward<F> preserves how the caller passed it, so the package
+        //    can copy a named task or move from a temporary.
+        //    packaged_task is move-only. A shared_ptr lets the queue's
+        //    std::function hold a copyable lambda that keeps the job alive.
         auto job = std::make_shared<std::packaged_task<Result()>>(
             std::forward<F>(f));
+
+        // 3. Get the caller's handle to the shared result before enqueueing.
+        //    A worker can start as soon as we release the queue mutex.
         auto result = job->get_future();
+
         {
+            // 4. Check and enqueue under one lock so shutdown cannot set
+            //    stopping between the check and insertion.
             std::lock_guard<std::mutex> lock(mutex);
             if (stopping) throw std::runtime_error("Pool is shutting down");
+
+            // 5. Enqueue a void() wrapper. [job] copies the shared pointer.
+            //    Later, the worker calls the wrapper. *job accesses the
+            //    packaged_task and the final () invokes it. The package
+            //    stores 42 (or an exception) for the caller's future.
             tasks.emplace([job] { (*job)(); });
         }
+
+        // 6. Wake one idle worker after unlocking. Return the future without
+        //    waiting for completion. The caller can use get() to wait and
+        //    retrieve the value or rethrow the task's exception.
         ready.notify_one();
         return result;
     }
