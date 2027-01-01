@@ -1,0 +1,11 @@
+docker build -t grpc-storage .
+
+
+docker run --rm -it \
+    --name storage-dev \
+    -v "$PWD":/app \
+    grpc-storage
+
+
+
+terraform state list
